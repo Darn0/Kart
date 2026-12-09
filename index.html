@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0b0c0e">
 <title>Kart Lap Timer</title>
-<meta name="claude:search" content="A phone lap timer for go-karting with a huge running clock, last and best lap, and a live delta to your best. With GPS it detects laps automatically at a start/finish line you set and shows speed and a G-force meter; without GPS a giant tap button records laps. Dark pit-wall dashboard look with a checkered flag stripe, like a racing data logger. It also draws a live GPS track map coloured by speed and an elevation profile per lap.">
+<meta name="claude:search" content="A phone lap timer for go-karting with a huge running clock, last and best lap, and a live delta to your best. With GPS it detects laps automatically at a start/finish line you set and shows speed and a G-force meter; without GPS a giant tap button records laps. Dark pit-wall dashboard look with a checkered flag stripe, like a racing data logger. Indoors it counts laps from the gyroscope with no signal, saves each heat, and it also draws a live GPS track map coloured by speed and an elevation profile per lap.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -37,6 +37,7 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .pill b{color:var(--ink)}
 .clock{margin:14px 0 4px;text-align:center}
 .lapno{color:var(--dim);font-size:15px}
+.clock{border-radius:16px}.clock.flash{animation:fl 1.6s ease-out}@keyframes fl{0%{background:#b26bff66}100%{background:transparent}}
 .big{font-size:clamp(56px,19vw,150px);line-height:1;margin:2px 0;white-space:nowrap}
 .delta{font-size:clamp(28px,9vw,52px);line-height:1.1;min-height:1.1em}
 .delta.up{color:var(--up)}.delta.dn{color:var(--dn)}
@@ -67,6 +68,9 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
     <div class="st"><span>Last</span><div class="d" id="last">–</div></div>
     <div class="st best"><span>Best</span><div class="d" id="best">–</div></div>
     <div class="st"><span>Laps</span><div class="d" id="count">0</div></div>
+    <div class="st"><span>Average</span><div class="d" id="avg">–</div></div>
+    <div class="st"><span>Spread ±</span><div class="d" id="sd">–</div></div>
+    <div class="st"><span>Heat</span><div class="d" id="heat">1</div></div>
   </div>
 
 <style>
@@ -85,7 +89,7 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .warn{background:#2a1d00;border:1px solid #5a4100;color:#ffe08a;border-radius:12px;padding:10px 12px;font-size:14px;margin-top:10px}
 </style>
   <div class="tele" id="tele" hidden>
-    <div class="st spd"><span>Speed · max <b id="vmax">0</b></span><div class="d"><span id="spd">0</span><small id="unit">km/h</small></div></div>
+    <div class="st spd" id="spdBox"><span>Speed · max <b id="vmax">0</b></span><div class="d"><span id="spd">0</span><small id="unit">km/h</small></div></div>
     <div class="st g"><svg viewBox="-50 -50 100 100" aria-label="G-force meter"><circle r="46" fill="none" stroke="#2a2d33" stroke-width="2"/><circle r="23" fill="none" stroke="#2a2d33" stroke-width="1.5"/><line x1="-46" x2="46" stroke="#2a2d33"/><line y1="-46" y2="46" stroke="#2a2d33"/><circle id="gdot" r="6" fill="#ffd400"/></svg><div><span class="lb">G · pk <b id="gmax">0.0</b></span><div class="d" id="gval">0.0</div></div></div>
   </div>
 
@@ -97,6 +101,7 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .map{position:relative;height:min(62vw,340px);margin-top:6px}
 .map canvas{position:absolute;inset:0;width:100%;height:100%}
 .key{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--dim);margin-top:4px}
+.key[hidden],.st[hidden]{display:none}.tele.one{grid-template-columns:minmax(0,1fr)}
 .key i{display:inline-block;width:18px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
 .elev{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
 .elev .d{font-size:clamp(18px,5.5vw,26px);white-space:nowrap}
@@ -104,9 +109,11 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .prof svg{position:absolute;inset:0;width:100%;height:100%}
 </style>
   <div class="mapc" id="mapc" hidden>
-    <div class="mh"><span>Track map</span><span>Points <b id="npts">0</b></span></div>
+    <div class="mh"><span id="mapt">Track map</span><span id="mapr">Points <b id="npts">0</b></span></div>
     <div class="map"><canvas id="map" aria-label="GPS track map"></canvas></div>
-    <div class="key"><span><i style="background:linear-gradient(90deg,#ff4d4d,#ffd400,#2fd27a)"></i>Current lap: slow → fast</span><span><i style="background:var(--best)"></i>Best lap</span><span><i style="background:#ffffff"></i>Start/finish</span></div>
+    <div class="key" id="gkey"><span><i style="background:linear-gradient(90deg,#ff4d4d,#ffd400,#2fd27a)"></i>Current lap: slow → fast</span><span><i style="background:var(--best)"></i>Best lap</span><span><i style="background:#ffffff"></i>Start/finish</span></div>
+    <div class="key" id="ikey" hidden><span><i style="background:linear-gradient(90deg,#3a3e46,#ffd400)"></i>Straight → hard corner</span><span>Shape is approximate: it assumes steady speed</span></div>
+    <div id="elevBox">
     <div class="elev">
       <div><span class="mh">Elevation</span><div class="d" id="alt">–</div></div>
       <div><span class="mh">Lap climb</span><div class="d" id="climb">–</div></div>
@@ -114,20 +121,22 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
     </div>
     <div class="mh" style="margin-top:8px"><span>Elevation profile · <span id="proflbl">current lap</span></span><span id="profrng"></span></div>
     <div class="prof"><svg id="prof" preserveAspectRatio="none"></svg></div>
+    </div>
   </div>
 
   <div class="act">
     <button class="lap" id="lapBtn">START</button>
     <div class="row">
-      <button id="gpsBtn">Use GPS auto-lap</button>
+      <button id="indBtn">Indoor auto-lap</button>
+      <button id="gpsBtn">Outdoor GPS</button>
       <button id="lineBtn" hidden>Set start/finish here</button>
     </div>
     <div class="row">
       <button id="unitBtn">Units: km/h</button>
-      <button id="resetBtn">New session</button>
+      <button id="resetBtn">New heat</button>
       <button id="copyBtn">Copy results</button>
     </div>
-    <p class="hint" id="hint">Tap mode: press START as you cross the line, then the big button each lap. Ideal for a friend timing you from the side.</p>
+    <p class="hint" id="hint">Tap mode: press START as you cross the line, then the big button each lap. Ideal for a friend timing you from the side. Indoors, use Indoor auto-lap: it counts laps with the phone’s gyroscope and needs no signal.</p>
     <div class="warn" id="warn" hidden></div>
   </div>
 
@@ -149,8 +158,12 @@ tr.b td:nth-child(2){color:var(--best)}
     <table><tbody id="list"></tbody></table>
     <div class="empty" id="empty">No laps yet.</div>
   </div>
+  <div class="laps" id="histBox" hidden>
+    <h2>Earlier heats</h2>
+    <table><tbody id="hist"></tbody></table>
+  </div>
 </div>
-<div class="confirm" id="dlg" hidden><div><p style="margin-top:0">Start a new session? Current laps will be cleared.</p><div class="row"><button id="no">Cancel</button><button id="yes" style="background:var(--dn);border:0">Clear</button></div></div></div>
+<div class="confirm" id="dlg" hidden><div><p style="margin-top:0">Save this heat and start a new one? Its laps move to “Earlier heats”.</p><div class="row"><button id="no">Cancel</button><button id="yes" style="background:var(--acc);color:#111;border:0">Save &amp; new</button></div><div class="row" style="margin-top:8px"><button id="wipe" style="color:var(--dn)">Delete all heats</button></div></div></div>
 
 <script>
 {
@@ -158,9 +171,10 @@ const $=id=>document.getElementById(id);
 const fmt=ms=>{if(ms==null)return'–';const m=Math.floor(ms/60000),s=(ms%60000)/1000;return m+':'+(s<10?'0':'')+s.toFixed(2)};
 const fd=ms=>(ms<0?'−':'+')+(Math.abs(ms)/1000).toFixed(2);
 const K='kartTimer.v1';
-let S={laps:[],start:null,unit:'kmh',vmax:0,gmax:0,trace:[],lapElev:[],line:null};
+let S={laps:[],start:null,unit:'kmh',vmax:0,gmax:0,trace:[],lapElev:[],line:null,hist:[]};
 try{const j=JSON.parse(localStorage.getItem(K));if(j&&Array.isArray(j.laps))S=Object.assign(S,j)}catch(e){}
-if(!Array.isArray(S.trace))S.trace=[];if(!Array.isArray(S.lapElev))S.lapElev=[];
+if(!Array.isArray(S.trace))S.trace=[];if(!Array.isArray(S.lapElev))S.lapElev=[];if(!Array.isArray(S.hist))S.hist=[];
+let ind=null,motionOn=false,weakN=0;
 const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
 let gpsOn=false,line=S.line||null,armed=false,inZone=false,zMin=null,lastPos=null,wake=null;
 let hs=null,href=null,curClimb=0,curMin=null,curMax=null,nSince=0;
@@ -175,7 +189,13 @@ function render(){
   $('count').textContent=S.laps.length;
   $('lapBtn').textContent=S.start==null?'START':'LAP';
   $('list').innerHTML=S.laps.map((t,i)=>{const d=b!=null&&t!==b?t-b:null,e=S.lapElev[i];return`<tr class="${t===b?'b':''}"><td>Lap ${i+1}</td><td class="d">${fmt(t)}</td><td class="d ${d==null?'':'n'}">${d==null?(t===b?'best':''):fd(d)}</td><td style="color:var(--dim)">${e&&e.c!=null?'↑'+fh(e.c):''}</td></tr>`}).reverse().join('');
-  $('mapc').hidden=!(gpsOn||S.trace.length>1);
+  const st=stats(S.laps);$('avg').textContent=fmt(st.avg);$('sd').textContent=st.sd==null?'–':(st.sd/1000).toFixed(2);$('heat').textContent=S.hist.length+1;
+  $('histBox').hidden=!S.hist.length;
+  $('hist').innerHTML=S.hist.map((x,i)=>`<tr><td>Heat ${i+1} · ${esc(x.d)}</td><td>${x.laps.length} laps</td><td class="d" style="color:var(--best)">${fmt(x.best)}</td></tr>`).reverse().join('');
+  $('mapc').hidden=!(gpsOn||ind||S.trace.length>1);
+  $('elevBox').hidden=!!ind;$('ikey').hidden=!ind;$('gkey').hidden=!!ind;$('mapr').hidden=!!ind;
+  $('spdBox').hidden=!!ind;$('tele').classList.toggle('one',!!ind);
+  $('mapt').textContent=ind?'Track sketch (from gyroscope)':'Track map';
   drawMap();drawProf();
   $('empty').hidden=S.laps.length>0;
   $('unitBtn').textContent='Units: '+(S.unit==='kmh'?'km/h':'mph');
@@ -183,6 +203,9 @@ function render(){
   $('gmax').textContent=S.gmax.toFixed(1);
   $('vmax').textContent=Math.round(conv(S.vmax));
 }
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function stats(L){if(!L.length)return{avg:null,sd:null};const b=Math.min(...L),c=L.filter(t=>t<=b*1.25);
+  const avg=c.reduce((a,t)=>a+t,0)/c.length;const sd=c.length>1?Math.sqrt(c.reduce((a,t)=>a+(t-avg)**2,0)/(c.length-1)):null;return{avg,sd}}
 const conv=ms=>ms*(S.unit==='kmh'?3.6:2.23694);
 
 function lap(t){
@@ -194,7 +217,7 @@ function lap(t){
     S.lapElev[S.laps.length-1]=curMin==null?{c:null,r:null}:{c:curClimb,r:curMax-curMin};
     curClimb=0;curMin=curMax=hs;href=hs;
     const el=$('delta');
-    if(b!=null){const d=lt-b;el.textContent=fd(d);el.className='delta d '+(d<0?'up':'dn');
+    if(b!=null){const d=lt-b;if(d<0){const ck=document.querySelector('.clock');ck.classList.remove('flash');void ck.offsetWidth;ck.classList.add('flash')}el.textContent=fd(d);el.className='delta d '+(d<0?'up':'dn');
       const w=Math.min(50,Math.abs(d)/1000*25);$('dbar').style.cssText=`width:${w}%;left:${d<0?50-w:50}%;background:${d<0?'var(--up)':'var(--dn)'}`}
     else{el.textContent='First lap';el.className='delta d'}
     try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}
@@ -204,7 +227,7 @@ function lap(t){
 
 function tick(){
   if(S.start!=null){const c=Math.max(0,Date.now()-S.start);$('cur').textContent=fmt(c);$('lapno').textContent='Lap '+(S.laps.length+1)}
-  else{$('cur').textContent='0:00.00';$('lapno').textContent=gpsOn?(line?'Waiting for first pass of the line':'Set your start/finish line'):'Ready'}
+  else{$('cur').textContent='0:00.00';$('lapno').textContent=ind?indStatus():gpsOn?(line?'Waiting for first pass of the line':'Set your start/finish line'):'Ready'}
   requestAnimationFrame(tick);
 }
 
@@ -214,6 +237,7 @@ function dist(a,b){const dl=rad(b.lat-a.lat),dn=rad(b.lon-a.lon);const h=Math.si
 function onPos(p){
   const c=p.coords,pt={lat:c.latitude,lon:c.longitude,t:p.timestamp||Date.now()};
   $('gps').innerHTML='GPS: <b>±'+Math.round(c.accuracy)+' m</b>';
+  if(c.accuracy>40){if(++weakN===8)warn('GPS signal is weak (±'+Math.round(c.accuracy)+' m). Indoors, stop GPS and use Indoor auto-lap instead.')}else weakN=0;
   let v=c.speed;
   if((v==null||v<0)&&lastPos){const dt=(pt.t-lastPos.t)/1000;v=dt>0?dist(lastPos,pt)/dt:0}
   v=Math.max(0,v||0);
@@ -253,11 +277,18 @@ async function startGps(){
   try{watchId=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:20000})}catch(e){onErr({code:2});return}
   gpsOn=true;$('tele').hidden=false;$('lineBtn').hidden=false;$('mode').innerHTML='Mode: <b>GPS</b>';render();$('gps').innerHTML='GPS: <b>searching…</b>';
   $('hint').textContent='Stand or park on the start/finish line and tap “Set start/finish here”. Laps then count automatically each time you pass it — no touching the phone while driving. The map draws as you go; GPS height wobbles by a few metres, so treat elevation as a guide.';
-  try{if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission){const r=await DeviceMotionEvent.requestPermission();if(r!=='granted')throw 0}addEventListener('devicemotion',onMotion)}catch(e){}
+  await motion();
   try{wake=await navigator.wakeLock.request('screen')}catch(e){}
 }
 let gs=0;
+async function motion(){
+  if(motionOn)return true;
+  try{if(typeof DeviceMotionEvent==='undefined')return false;
+    if(DeviceMotionEvent.requestPermission){const r=await DeviceMotionEvent.requestPermission();if(r!=='granted')return false}
+    addEventListener('devicemotion',onMotion);motionOn=true;return true}catch(e){return false}
+}
 function onMotion(e){
+  if(ind)indStep(e);
   const a=e.acceleration;if(!a||a.x==null)return;
   const x=a.x/9.81,y=a.z/9.81,g=Math.hypot(x,y);gs=gs*.8+g*.2;
   if(gs>S.gmax&&gs<4){S.gmax=gs}
@@ -269,6 +300,7 @@ function proj(){const t=S.trace;if(!t.length)return null;const a0=t[0].a,o0=t[0]
   return p=>[(p.o-o0)*111320*k,-(p.a-a0)*110540]}
 function drawMap(){
   const cv=$('map');if($('mapc').hidden)return;
+  if(ind){drawSketch(cv);return}
   const W=cv.clientWidth,H=cv.clientHeight,r=devicePixelRatio||1;if(!W||!H)return;
   cv.width=W*r;cv.height=H*r;const g=cv.getContext('2d');g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,W,H);
   const t=S.trace,P=proj();if(!P||t.length<2){g.fillStyle='#8d929b';g.font='14px Barlow,sans-serif';g.fillText('Drive a lap to draw the track',12,24);return}
@@ -289,7 +321,7 @@ function drawMap(){
   if(gpsOn&&lastPos){const[px,py]=S2(P({a:lastPos.lat,o:lastPos.lon}));g.fillStyle='#ffd400';g.beginPath();g.arc(px,py,6,0,7);g.fill()}
 }
 function drawProf(){
-  const sv=$('prof');if($('mapc').hidden)return;
+  const sv=$('prof');if($('mapc').hidden||ind)return;
   const W=sv.clientWidth,H=sv.clientHeight;if(!W)return;
   const cur=S.start==null?-1:S.laps.length;
   let lp=S.trace.filter(p=>p.l===cur&&p.h!=null),lbl='current lap';
@@ -306,14 +338,87 @@ function drawProf(){
 const mapRO=new ResizeObserver(()=>{drawMap();drawProf()});mapRO.observe($('map'));mapRO.observe($('prof'));
 
 $('lapBtn').onclick=()=>lap();
-$('gpsBtn').onclick=()=>{if(gpsOn){if(watchId!=null)navigator.geolocation.clearWatch(watchId);stopGps();$('gpsBtn').textContent='Use GPS auto-lap'}else{startGps();$('gpsBtn').textContent='Stop GPS'}};
+$('gpsBtn').onclick=()=>{if(gpsOn){if(watchId!=null)navigator.geolocation.clearWatch(watchId);stopGps();$('gpsBtn').textContent='Use GPS auto-lap'}else{stopInd();startGps();$('gpsBtn').textContent='Stop GPS'}};
 $('lineBtn').onclick=()=>{if(!lastPos){warn('Waiting for a GPS fix — give it a few seconds outdoors.');return}line={lat:lastPos.lat,lon:lastPos.lon};S.line=line;save();render();armed=false;inZone=false;zMin=null;warn('');$('lineBtn').textContent='Line set ✓ · reset'};
 $('unitBtn').onclick=()=>{S.unit=S.unit==='kmh'?'mph':'kmh';save();render()};
 $('resetBtn').onclick=()=>{$('dlg').hidden=false};
 $('no').onclick=()=>{$('dlg').hidden=true};
-$('yes').onclick=()=>{S.laps=[];S.start=null;S.vmax=0;S.gmax=0;S.trace=[];S.lapElev=[];curClimb=0;curMin=curMax=hs;href=hs;$('delta').textContent='';$('dbar').style.width='0';$('dlg').hidden=true;save();render()};
-$('copyBtn').onclick=async()=>{const b=best();const txt='Kart session — '+S.laps.length+' laps, best '+fmt(b)+'\n'+S.laps.map((t,i)=>'Lap '+(i+1)+': '+fmt(t)+(t===b?' ★':'')).join('\n');try{await navigator.clipboard.writeText(txt);$('copyBtn').textContent='Copied ✓';setTimeout(()=>$('copyBtn').textContent='Copy results',1500)}catch(e){warn(txt)}};
+$('yes').onclick=()=>{if(S.laps.length)S.hist.push({d:new Date().toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit'}),laps:S.laps.slice(),best:best()});S.laps=[];S.start=null;S.vmax=0;S.gmax=0;S.trace=[];S.lapElev=[];curClimb=0;curMin=curMax=hs;href=hs;$('delta').textContent='';$('dbar').style.width='0';$('dlg').hidden=true;save();render()};
+$('copyBtn').onclick=async()=>{const b=best(),st=stats(S.laps);const txt=S.hist.map((x,i)=>'Heat '+(i+1)+': '+x.laps.length+' laps, best '+fmt(x.best)).concat(['Heat '+(S.hist.length+1)+' — '+S.laps.length+' laps, best '+fmt(b)+', avg '+fmt(st.avg)]).join('\n')+'\n'+S.laps.map((t,i)=>'Lap '+(i+1)+': '+fmt(t)+(t===b?' ★':'')).join('\n');try{await navigator.clipboard.writeText(txt);$('copyBtn').textContent='Copied ✓';setTimeout(()=>$('copyBtn').textContent='Copy results',1500)}catch(e){warn(txt)}};
 document.addEventListener('visibilitychange',async()=>{if(gpsOn&&document.visibilityState==='visible'){try{wake=await navigator.wakeLock.request('screen')}catch(e){}}});
+
+// ---------- Indoor mode: laps from gyroscope heading ----------
+// Turning rate about the gravity axis is integrated into heading. Every
+// full 360° of net turning is one lap; the lap boundary is placed in the
+// sharpest corner of lap 1, where heading changes fastest, so timing is tight.
+function indStatus(){
+  if(ind.phase==='cal')return'Hold still — calibrating '+Math.max(1,Math.ceil((3000-(ind.lt-ind.t0||0))/1000));
+  if(ind.theta==null)return'Learning the track — drive one full lap ('+Math.min(99,Math.round(Math.abs(ind.H)/3.6))+'%)';
+  return'Waiting for the timing corner';
+}
+async function startInd(){
+  warn('');
+  if(gpsOn){if(watchId!=null)navigator.geolocation.clearWatch(watchId);stopGps();$('gpsBtn').textContent='Outdoor GPS'}
+  const ok=await motion();
+  if(!ok){warn('Motion sensors are not available. Open the GitHub page in Safari (not inside the Claude app) and allow Motion & Orientation access.');return}
+  ind={phase:'cal',t0:null,lt:0,sum:0,n:0,mx:0,bias:0,H:0,rs:0,dir:0,theta:null,k:0,smp:[],si:1,cross:[],lastS:0,lastDraw:0};
+  S.start=null;$('delta').textContent='';
+  $('mode').innerHTML='Mode: <b>Indoor</b>';$('indBtn').textContent='Stop indoor';$('tele').hidden=false;
+  $('hint').textContent='Sit in the kart with the phone mounted or zipped snugly in a pocket, screen on, then tap Indoor auto-lap and keep still for 3 seconds. After your first full lap it locks on and counts every lap after that. Laps are timed at a corner, not the official line, but every lap is measured at the same spot.';
+  try{wake=await navigator.wakeLock.request('screen')}catch(e){}
+  render();
+}
+function stopInd(){if(!ind)return;ind=null;$('mode').innerHTML='Mode: <b>Tap</b>';$('indBtn').textContent='Indoor auto-lap';$('tele').hidden=!gpsOn;render()}
+function indStep(e){
+  const rr=e.rotationRate,ag=e.accelerationIncludingGravity,a=e.acceleration||{x:0,y:0,z:0};
+  if(!rr||!ag||ag.x==null)return;
+  const gx=ag.x-(a.x||0),gy=ag.y-(a.y||0),gz=ag.z-(a.z||0),gn=Math.hypot(gx,gy,gz);if(gn<3)return;
+  const yaw=((rr.beta||0)*gx+(rr.gamma||0)*gy+(rr.alpha||0)*gz)/gn; // deg/s about vertical
+  const t=performance.timeOrigin+performance.now(),dt=(t-ind.lt)/1000;ind.lt=t;
+  if(ind.phase==='cal'){
+    if(ind.t0==null)ind.t0=t;ind.sum+=yaw;ind.n++;ind.mx=Math.max(ind.mx,Math.abs(yaw));
+    if(t-ind.t0>=3000){ind.bias=ind.sum/ind.n;ind.phase='run';
+      if(ind.mx>20)warn('The phone moved during calibration, so laps may drift. Stop and restart Indoor mode while keeping still.')}
+    return;
+  }
+  if(!(dt>0&&dt<.5))return;
+  const r=yaw-ind.bias;ind.H+=r*dt;ind.rs=ind.rs*.85+r*.15;
+  if(t-ind.lastS>=50){ind.lastS=t;ind.smp.push({t,H:ind.H,r:ind.rs});if(ind.smp.length>40000){ind.smp.splice(0,10000);ind.si=Math.max(1,ind.si-10000)}}
+  if(!ind.dir&&Math.abs(ind.H)>180)ind.dir=Math.sign(ind.H);
+  if(!ind.dir&&ind.smp.length>2400&&!ind.f8){ind.f8=1;warn('No net turning after 2 minutes. This track may cross over itself (figure-8), which the gyroscope can’t lap. Use Tap mode with a friend instead.')}
+  const D=ind.dir;
+  if(D&&ind.theta==null&&ind.H*D>=400){
+    let best=-1,th=null;
+    for(const s of ind.smp){const h=s.H*D;if(h>15&&h<345&&Math.abs(s.r)>best){best=Math.abs(s.r);th=h}}
+    ind.theta=th==null?180:th;ind.k=0;ind.si=1;
+  }
+  if(ind.theta!=null){
+    const s=ind.smp;
+    for(;ind.si<s.length;ind.si++){
+      const p=s[ind.si-1],q=s[ind.si],hp=p.H*D,hq=q.H*D;let tg=ind.theta+360*ind.k;
+      while(hp<tg&&hq>=tg){const tc=p.t+(q.t-p.t)*(tg-hp)/((hq-hp)||1);ind.cross.push(tc);lap(tc);ind.k++;tg+=360}
+    }
+  }
+  if(t-ind.lastDraw>1000){ind.lastDraw=t;drawMap()}
+}
+function drawSketch(cv){
+  const W=cv.clientWidth,H=cv.clientHeight,rr=devicePixelRatio||1;if(!W||!H)return;
+  cv.width=W*rr;cv.height=H*rr;const g=cv.getContext('2d');g.setTransform(rr,0,0,rr,0,0);g.clearRect(0,0,W,H);
+  const c=ind.cross,s=ind.smp;let a=c.length>=2?c.at(-2):s.length?s[0].t:0,b=c.length>=2?c.at(-1):Infinity;
+  const L=s.filter(p=>p.t>=a&&p.t<=b);
+  if(L.length<20){g.fillStyle='#8d929b';g.font='14px Barlow,sans-serif';g.fillText(ind.phase==='cal'?'Calibrating…':'The track shape appears as you drive',12,24);return}
+  const P=[[0,0]];for(let i=1;i<L.length;i++){const h=L[i].H*Math.PI/180,dt=(L[i].t-L[i-1].t)/1000,[x,y]=P[i-1];P.push([x+Math.cos(h)*dt,y+Math.sin(h)*dt])}
+  if(c.length>=2){const[ex,ey]=P.at(-1),N=P.length-1;P.forEach((p,i)=>{p[0]-=ex*i/N;p[1]-=ey*i/N})}
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const[x,y]of P){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
+  const pad=16,sc=Math.min((W-2*pad)/Math.max(x1-x0,1e-3),(H-2*pad)/Math.max(y1-y0,1e-3)),ox=(W-(x1-x0)*sc)/2,oy=(H-(y1-y0)*sc)/2,T=([x,y])=>[ox+(x-x0)*sc,oy+(y-y0)*sc];
+  g.lineWidth=4;g.lineCap=g.lineJoin='round';
+  for(let i=1;i<P.length;i++){const k=Math.min(1,Math.abs(L[i].r)/90),A=T(P[i-1]),B=T(P[i]);g.strokeStyle=`rgb(${58+k*197|0},${62+k*150|0},${70-k*70|0})`;g.beginPath();g.moveTo(A[0],A[1]);g.lineTo(B[0],B[1]);g.stroke()}
+  const[sx,sy]=T(P[0]);g.fillStyle='#fff';g.beginPath();g.arc(sx,sy,6,0,7);g.fill();
+  g.fillStyle='#8d929b';g.font='13px Barlow,sans-serif';g.fillText(c.length>=2?'Last full lap · ● timing corner':'Current lap so far',10,H-8);
+}
+$('indBtn').onclick=()=>{if(ind)stopInd();else startInd()};
+$('wipe').onclick=()=>{S.hist=[];S.laps=[];S.start=null;S.trace=[];S.lapElev=[];$('dlg').hidden=true;save();render()};
+try{if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}
 
 render();tick();
 }
