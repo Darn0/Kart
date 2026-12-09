@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0c0e">
+<title>Kart Lap Timer</title>
+<meta name="claude:search" content="A phone lap timer for go-karting with a huge running clock, last and best lap, and a live delta to your best. With GPS it detects laps automatically at a start/finish line you set and shows speed and a G-force meter; without GPS a giant tap button records laps. Dark pit-wall dashboard look with a checkered flag stripe, like a racing data logger.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: pit-wall telemetry, loud and glanceable at arm's length
+   IDEA: a kart's steering-wheel data display / transponder timing board
+   PICTURE: the running lap clock itself, enormous, with a delta bar
+   COLOUR and TYPE: carbon black, timing-screen white, purple best, green/red delta; Chakra Petch digits
+   LAYOUT: one screen, clock on top, stat strip, big action, lap list below */
+:root{color-scheme:dark;--bg:#0b0c0e;--pan:#16181c;--ln:#2a2d33;--ink:#f3f4f2;--dim:#8d929b;--best:#b26bff;--up:#2fd27a;--dn:#ff4d4d;--acc:#ffd400}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-user-select:none;user-select:none}
+.d{font-family:"Chakra Petch",ui-monospace,monospace;font-variant-numeric:tabular-nums;font-weight:700}
+button{font:600 16px Barlow,sans-serif;color:var(--ink);background:var(--pan);border:1px solid var(--ln);border-radius:12px;min-height:48px;padding:0 16px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.flag{height:10px;background:repeating-linear-gradient(90deg,var(--ink) 0 10px,var(--bg) 10px 20px),var(--bg);background-size:20px 5px;background-repeat:repeat-x;background-position:0 0,10px 5px;opacity:.9}
+.flag{background:linear-gradient(var(--bg),var(--bg))}
+.flag{background-image:conic-gradient(var(--ink) 25%,var(--bg) 0 50%,var(--ink) 0 75%,var(--bg) 0);background-size:10px 10px}
+.wrap{max-width:720px;margin:0 auto;padding:12px 14px 28px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.top h1{font:700 18px "Chakra Petch",sans-serif;margin:0;letter-spacing:.02em}
+.pill{font-size:13px;color:var(--dim);border:1px solid var(--ln);border-radius:99px;padding:4px 10px;white-space:nowrap}
+.pill b{color:var(--ink)}
+.clock{margin:14px 0 4px;text-align:center}
+.lapno{color:var(--dim);font-size:15px}
+.big{font-size:clamp(64px,22vw,150px);line-height:1;margin:2px 0}
+.delta{font-size:clamp(28px,9vw,52px);line-height:1.1;min-height:1.1em}
+.delta.up{color:var(--up)}.delta.dn{color:var(--dn)}
+.bar{height:10px;background:var(--pan);border-radius:5px;position:relative;overflow:hidden;margin:8px 0 14px}
+.bar i{position:absolute;top:0;bottom:0;left:50%;width:0;background:var(--up);transition:width .15s,left .15s}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.st{background:var(--pan);border:1px solid var(--ln);border-radius:12px;padding:10px 12px}
+.st span{display:block;font-size:13px;color:var(--dim)}
+.st .d{font-size:clamp(22px,6.5vw,34px);line-height:1.15;white-space:nowrap}
+.st.best .d{color:var(--best)}
+</style>
+<div class="flag" aria-hidden="true"></div>
+<div class="wrap">
+  <div class="top">
+    <h1>KART LAP TIMER</h1>
+    <span class="pill" id="mode">Mode: <b>Tap</b></span>
+    <span class="pill" id="gps">GPS: <b>off</b></span>
+  </div>
+
+  <div class="clock">
+    <div class="lapno" id="lapno">Ready</div>
+    <div class="big d" id="cur">0:00.00</div>
+    <div class="delta d" id="delta"></div>
+  </div>
+  <div class="bar"><i id="dbar"></i></div>
+
+  <div class="stats">
+    <div class="st"><span>Last</span><div class="d" id="last">–</div></div>
+    <div class="st best"><span>Best</span><div class="d" id="best">–</div></div>
+    <div class="st"><span>Laps</span><div class="d" id="count">0</div></div>
+  </div>
+
+<style>
+.tele{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:8px;margin-top:8px}
+.tele[hidden]{display:none}
+.spd .d{font-size:clamp(40px,13vw,72px);line-height:1}
+.spd small{font-size:16px;color:var(--dim);margin-left:4px}
+.g{display:flex;align-items:center;gap:10px}
+.g svg{width:84px;height:84px;flex:none}
+.g .d{font-size:26px}
+.act{display:grid;gap:8px;margin-top:12px}
+.lap{min-height:min(34vh,240px);font:700 clamp(36px,11vw,64px) "Chakra Petch",sans-serif;background:var(--acc);color:#111;border:0;border-radius:18px}
+.lap:active{transform:scale(.98)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1 1 140px}
+.hint{font-size:14px;color:var(--dim);margin:6px 0 0}
+.warn{background:#2a1d00;border:1px solid #5a4100;color:#ffe08a;border-radius:12px;padding:10px 12px;font-size:14px;margin-top:10px}
+</style>
+  <div class="tele" id="tele" hidden>
+    <div class="st spd"><span>Speed · max <b id="vmax">0</b></span><div class="d"><span id="spd">0</span><small id="unit">km/h</small></div></div>
+    <div class="st g"><svg viewBox="-50 -50 100 100" aria-label="G-force meter"><circle r="46" fill="none" stroke="#2a2d33" stroke-width="2"/><circle r="23" fill="none" stroke="#2a2d33" stroke-width="1.5"/><line x1="-46" x2="46" stroke="#2a2d33"/><line y1="-46" y2="46" stroke="#2a2d33"/><circle id="gdot" r="6" fill="#ffd400"/></svg><div><span>G · peak <b id="gmax">0.0</b></span><div class="d" id="gval">0.0</div></div></div>
+  </div>
+
+  <div class="act">
+    <button class="lap" id="lapBtn">START</button>
+    <div class="row">
+      <button id="gpsBtn">Use GPS auto-lap</button>
+      <button id="lineBtn" hidden>Set start/finish here</button>
+    </div>
+    <div class="row">
+      <button id="unitBtn">Units: km/h</button>
+      <button id="resetBtn">New session</button>
+      <button id="copyBtn">Copy results</button>
+    </div>
+    <p class="hint" id="hint">Tap mode: press START as you cross the line, then the big button each lap. Ideal for a friend timing you from the side.</p>
+    <div class="warn" id="warn" hidden></div>
+  </div>
+
+<style>
+.laps{margin-top:18px}
+.laps h2{font:700 16px "Chakra Petch",sans-serif;margin:0 0 6px;color:var(--dim)}
+table{width:100%;border-collapse:collapse}
+td{padding:9px 6px;border-bottom:1px solid var(--ln);text-align:right;white-space:nowrap}
+td:first-child{text-align:left;color:var(--dim)}
+tr.b td:nth-child(2){color:var(--best)}
+.p{color:var(--up)}.n{color:var(--dn)}
+.empty{color:var(--dim);font-size:15px;padding:10px 0}
+.confirm{position:fixed;inset:0;background:#000a;display:grid;place-items:center;padding:20px}
+.confirm[hidden]{display:none}
+.confirm div{background:var(--pan);border:1px solid var(--ln);border-radius:16px;padding:18px;max-width:360px}
+</style>
+  <div class="laps">
+    <h2>Laps</h2>
+    <table><tbody id="list"></tbody></table>
+    <div class="empty" id="empty">No laps yet.</div>
+  </div>
+</div>
+<div class="confirm" id="dlg" hidden><div><p style="margin-top:0">Start a new session? Current laps will be cleared.</p><div class="row"><button id="no">Cancel</button><button id="yes" style="background:var(--dn);border:0">Clear</button></div></div></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const fmt=ms=>{if(ms==null)return'–';const m=Math.floor(ms/60000),s=(ms%60000)/1000;return m+':'+(s<10?'0':'')+s.toFixed(2)};
+const fd=ms=>(ms<0?'−':'+')+(Math.abs(ms)/1000).toFixed(2);
+const K='kartTimer.v1';
+let S={laps:[],start:null,unit:'kmh',vmax:0,gmax:0};
+try{const j=JSON.parse(localStorage.getItem(K));if(j&&Array.isArray(j.laps))S=Object.assign(S,j)}catch(e){}
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
+let gpsOn=false,line=null,armed=false,inZone=false,zMin=null,lastPos=null,wake=null;
+
+const best=()=>S.laps.length?Math.min(...S.laps):null;
+function render(){
+  const b=best();
+  $('last').textContent=fmt(S.laps.at(-1));
+  $('best').textContent=fmt(b);
+  $('count').textContent=S.laps.length;
+  $('lapBtn').textContent=S.start==null?'START':'LAP';
+  $('list').innerHTML=S.laps.map((t,i)=>{const d=b!=null&&t!==b?t-b:null;return`<tr class="${t===b?'b':''}"><td>Lap ${i+1}</td><td class="d">${fmt(t)}</td><td class="d ${d==null?'':'n'}">${d==null?(t===b?'best':''):fd(d)}</td></tr>`}).reverse().join('');
+  $('empty').hidden=S.laps.length>0;
+  $('unitBtn').textContent='Units: '+(S.unit==='kmh'?'km/h':'mph');
+  $('unit').textContent=S.unit==='kmh'?'km/h':'mph';
+  $('gmax').textContent=S.gmax.toFixed(1);
+  $('vmax').textContent=Math.round(conv(S.vmax));
+}
+const conv=ms=>ms*(S.unit==='kmh'?3.6:2.23694);
+
+function lap(t){
+  t=t||Date.now();
+  if(S.start==null){S.start=t;$('delta').textContent='';$('delta').className='delta d'}
+  else{
+    const lt=t-S.start;if(lt<5000)return;
+    const b=best();S.laps.push(lt);S.start=t;
+    const el=$('delta');
+    if(b!=null){const d=lt-b;el.textContent=fd(d);el.className='delta d '+(d<0?'up':'dn');
+      const w=Math.min(50,Math.abs(d)/1000*25);$('dbar').style.cssText=`width:${w}%;left:${d<0?50-w:50}%;background:${d<0?'var(--up)':'var(--dn)'}`}
+    else{el.textContent='First lap';el.className='delta d'}
+    try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}
+  }
+  save();render();
+}
+
+function tick(){
+  if(S.start!=null){const c=Date.now()-S.start;$('cur').textContent=fmt(c);$('lapno').textContent='Lap '+(S.laps.length+1)}
+  else{$('cur').textContent='0:00.00';$('lapno').textContent=gpsOn?(line?'Waiting for first pass of the line':'Set your start/finish line'):'Ready'}
+  requestAnimationFrame(tick);
+}
+
+const R=6371000,rad=x=>x*Math.PI/180;
+function dist(a,b){const dl=rad(b.lat-a.lat),dn=rad(b.lon-a.lon);const h=Math.sin(dl/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+
+function onPos(p){
+  const c=p.coords,pt={lat:c.latitude,lon:c.longitude,t:p.timestamp||Date.now()};
+  $('gps').innerHTML='GPS: <b>±'+Math.round(c.accuracy)+' m</b>';
+  let v=c.speed;
+  if((v==null||v<0)&&lastPos){const dt=(pt.t-lastPos.t)/1000;v=dt>0?dist(lastPos,pt)/dt:0}
+  v=Math.max(0,v||0);
+  if(c.accuracy<30&&v>S.vmax&&v<60){S.vmax=v}
+  $('spd').textContent=Math.round(conv(v));$('vmax').textContent=Math.round(conv(S.vmax));
+  lastPos=pt;
+  if(!line)return;
+  const d=dist(line,pt),Z=Math.min(25,Math.max(12,c.accuracy));
+  if(!armed&&d>Z+25)armed=true;
+  if(armed&&d<Z){inZone=true;if(!zMin||d<zMin.d)zMin={d,t:pt.t}}
+  else if(inZone&&d>=Z){lap(zMin.t);inZone=false;zMin=null;armed=false}
+}
+function onErr(e){warn(e.code===1?'Location permission was refused. Allow it in Settings › Safari › Location (or this site’s settings), then try again.':'GPS isn’t available here. In the Claude app, location is blocked — open the hosted page in Safari instead. Tap mode still works.');stopGps()}
+function warn(t){const w=$('warn');w.textContent=t;w.hidden=!t}
+function stopGps(){gpsOn=false;$('tele').hidden=true;$('lineBtn').hidden=true;$('mode').innerHTML='Mode: <b>Tap</b>';$('gps').innerHTML='GPS: <b>off</b>'}
+
+let watchId=null;
+async function startGps(){
+  warn('');
+  if(!('geolocation' in navigator)){onErr({code:2});return}
+  try{watchId=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:20000})}catch(e){onErr({code:2});return}
+  gpsOn=true;$('tele').hidden=false;$('lineBtn').hidden=false;$('mode').innerHTML='Mode: <b>GPS</b>';$('gps').innerHTML='GPS: <b>searching…</b>';
+  $('hint').textContent='Stand or park on the start/finish line and tap “Set start/finish here”. Laps then count automatically each time you pass it — no touching the phone while driving.';
+  try{if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission){const r=await DeviceMotionEvent.requestPermission();if(r!=='granted')throw 0}addEventListener('devicemotion',onMotion)}catch(e){}
+  try{wake=await navigator.wakeLock.request('screen')}catch(e){}
+}
+let gs=0;
+function onMotion(e){
+  const a=e.acceleration;if(!a||a.x==null)return;
+  const x=a.x/9.81,y=a.z/9.81,g=Math.hypot(x,y);gs=gs*.8+g*.2;
+  if(gs>S.gmax&&gs<4){S.gmax=gs}
+  $('gval').textContent=gs.toFixed(1);$('gmax').textContent=S.gmax.toFixed(1);
+  const k=Math.min(1,g/2)*40/(g||1);const dot=$('gdot');dot.setAttribute('cx',(x*k).toFixed(1));dot.setAttribute('cy',(-y*k).toFixed(1));
+}
+
+$('lapBtn').onclick=()=>lap();
+$('gpsBtn').onclick=()=>{if(gpsOn){if(watchId!=null)navigator.geolocation.clearWatch(watchId);stopGps();$('gpsBtn').textContent='Use GPS auto-lap'}else{startGps();$('gpsBtn').textContent='Stop GPS'}};
+$('lineBtn').onclick=()=>{if(!lastPos){warn('Waiting for a GPS fix — give it a few seconds outdoors.');return}line={lat:lastPos.lat,lon:lastPos.lon};armed=false;inZone=false;zMin=null;warn('');$('lineBtn').textContent='Line set ✓ (tap to move)'};
+$('unitBtn').onclick=()=>{S.unit=S.unit==='kmh'?'mph':'kmh';save();render()};
+$('resetBtn').onclick=()=>{$('dlg').hidden=false};
+$('no').onclick=()=>{$('dlg').hidden=true};
+$('yes').onclick=()=>{S.laps=[];S.start=null;S.vmax=0;S.gmax=0;$('delta').textContent='';$('dbar').style.width='0';$('dlg').hidden=true;save();render()};
+$('copyBtn').onclick=async()=>{const b=best();const txt='Kart session — '+S.laps.length+' laps, best '+fmt(b)+'\n'+S.laps.map((t,i)=>'Lap '+(i+1)+': '+fmt(t)+(t===b?' ★':'')).join('\n');try{await navigator.clipboard.writeText(txt);$('copyBtn').textContent='Copied ✓';setTimeout(()=>$('copyBtn').textContent='Copy results',1500)}catch(e){warn(txt)}};
+document.addEventListener('visibilitychange',async()=>{if(gpsOn&&document.visibilityState==='visible'){try{wake=await navigator.wakeLock.request('screen')}catch(e){}}});
+
+render();tick();
+}
+</script>
+</body>
+</html>
